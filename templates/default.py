@@ -13,11 +13,11 @@ else:
 attach = lambda p: gdb.attach(p) if not REMOTE else None
 def conn(level=None):
     if REMOTE:
-        return remote(ip, port, level=level)
+        return remote(ip, port, level=level, ssl=args.SSL)
     ARGS = []
     if args.GDB:
         gdbscript = """
-        continue
+        #continue
         """
         return e.debug(argv=ARGS, gdbscript=gdbscript, level=level)
     return e.process(argv=ARGS, level=level)
