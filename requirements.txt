@@ -1,0 +1,2 @@
+pyelftools
+zstandard; python_version < "3.14"
