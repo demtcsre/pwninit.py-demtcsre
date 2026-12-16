@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 
+import os
+import shlex
+import shutil
+
 from pwn import *
 
 {bindings}
@@ -7,7 +11,17 @@ from pwn import *
 context.binary = {bin_name}
 # pwntools handles DEBUG/SILENT/LOG_LEVEL= itself, before this file runs;
 # assigning log_level here would overwrite what it already chose
-context.terminal = ["wt.exe", "wsl", "-d", "kali-linux"]
+
+# where gdb opens: $PWNINIT_TERMINAL wins, then tmux, then Windows Terminal on
+# this WSL distro; otherwise pwntools picks
+if os.environ.get("PWNINIT_TERMINAL"):
+    context.terminal = shlex.split(os.environ["PWNINIT_TERMINAL"])
+elif os.environ.get("TMUX"):
+    context.terminal = ["tmux", "splitw", "-h"]
+elif os.environ.get("WSL_DISTRO_NAME"):
+    context.terminal = ["wt.exe", "wsl", "-d", os.environ["WSL_DISTRO_NAME"]]
+if shutil.which("pwndbg") and hasattr(context, "gdb_binary"):
+    context.gdb_binary = "pwndbg"
 
 libc = globals().get("{libc_name}")
 ld = globals().get("{ld_name}")

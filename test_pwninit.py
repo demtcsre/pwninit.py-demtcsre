@@ -445,6 +445,35 @@ def test_debian_snapshot_fallback():
     assert len(seen) == 1
 
 
+def _terminal_for(env, which=None):
+    """Run full.py's terminal block against a stub context."""
+    source = templates.get_template("full")
+    block = source[source.index("# where gdb opens"):source.index("libc = globals()")]
+
+    class Context:
+        terminal = None
+        gdb_binary = "gdb"
+    scope = {"os": mock.Mock(environ=env), "shlex": __import__("shlex"),
+             "shutil": mock.Mock(which=lambda name: which), "context": Context()}
+    exec(block, scope)
+    return scope["context"]
+
+
+def test_full_template_terminal():
+    assert _terminal_for({}).terminal is None  # pwntools decides
+    assert _terminal_for({"TMUX": "/tmp/tmux-1000/default,1,0"}).terminal == [
+        "tmux", "splitw", "-h"]
+    assert _terminal_for({"WSL_DISTRO_NAME": "Ubuntu"}).terminal == [
+        "wt.exe", "wsl", "-d", "Ubuntu"]
+    # tmux inside WSL: stay in tmux
+    assert _terminal_for({"TMUX": "x", "WSL_DISTRO_NAME": "kali-linux"}).terminal[0] == "tmux"
+    assert _terminal_for({"PWNINIT_TERMINAL": "kitty -e", "TMUX": "x"}).terminal == [
+        "kitty", "-e"]
+    assert _terminal_for({}, which="/usr/local/bin/pwndbg").gdb_binary == "pwndbg"
+    assert _terminal_for({}).gdb_binary == "gdb"
+    assert "kali-linux" not in templates.get_template("full")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
