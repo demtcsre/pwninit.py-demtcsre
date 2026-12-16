@@ -79,7 +79,7 @@ def get_libc_version(libc, require_arch=True):
     except Exception as exception:
         log.warn("failed detecting libc version", exception)
         return None
-    log.info(f"libc version: {libc_version.string}")
+    log.info(f"libc version: {libc_version.string} ({libc_version.distro})")
     return libc_version
 
 
@@ -87,9 +87,8 @@ def fetch_ld(libc_version, folder="."):
     """Download the linker matching the libc and save it as ld-<version>.so."""
     log.info("fetching linker")
     out_path = os.path.join(folder, libc_version.ld_out_name)
-    url = libc_version.get_libc_pkgurl()
-    log.info(url)
-    found = deb.write_pkg_file(url, [libc_version.ld_name], out_path)
+    urls = libc_version.get_libc_pkgurls()
+    found = deb.write_pkg_file(urls, [libc_version.ld_name], out_path)
     log.success(f"Found matching file: {found}")
     utils.chmod_x(out_path)
     return out_path
@@ -111,9 +110,8 @@ def unstrip_libc(libc, libc_version):
 
     with tempfile.TemporaryDirectory() as tempdir:
         sym_path = os.path.join(tempdir, "libc-syms")
-        url = libc_version.get_libc_dbg_pkgurl()
-        log.info(url)
-        found = deb.write_pkg_file(url, names, sym_path)
+        urls = libc_version.get_libc_dbg_pkgurls()
+        found = deb.write_pkg_file(urls, names, sym_path)
         log.success(f"Found matching file: {found}")
 
         # eu-unstrip merges into its second argument unless given -o

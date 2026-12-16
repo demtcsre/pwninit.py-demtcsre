@@ -24,9 +24,8 @@ def fetch_source(libc, source_format=config.GLIBC_SOURCE_FORMAT):
     if os.path.exists(source):
         return source, False
 
-    url = libc_version.get_libc_src_pkgurl()
-    log.info(f"Fetching glibc source from {url}")
-    with deb.DebPackage(url) as pkg:
+    log.info("Fetching glibc source")
+    with deb.DebPackage(libc_version.get_libc_src_pkgurls()) as pkg:
         if pkg.tar is None:
             log.fatal(f"Failed to fetch files: {pkg.error!r}")
         src = f"./usr/src/glibc/glibc-{libc_version.version_string}{full_ext}"

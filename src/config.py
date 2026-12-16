@@ -13,6 +13,14 @@ USE_PATCHELF = True
 # Where Ubuntu publishes every historical glibc package.
 PKG_URL = "https://launchpad.net/ubuntu/+archive/primary/+files"
 
+# Debian keeps only current versions in its pools; older ones are fetched from
+# snapshot.debian.org, whose API also gives the file's sha1.
+DEBIAN_POOL_URLS = (
+    "https://deb.debian.org/debian/pool/main/g/glibc",
+    "https://deb.debian.org/debian-security/pool/updates/main/g/glibc",
+)
+DEBIAN_SNAPSHOT_URL = "https://snapshot.debian.org"
+
 # The name pwninit symlinks to the challenge libc so the linker finds it.
 LIBC_FILE_NAME = "libc.so.6"
 

@@ -242,7 +242,7 @@ def test_find_member_skips_symlinks():
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "ld")
         with mock.patch.object(deb, "download", return_value=deb_bytes):
-            found = deb.write_pkg_file("http://x/y.deb", ["ld-linux-x86-64.so.2"], out)
+            found = deb.write_pkg_file(["http://x/y.deb"], ["ld-linux-x86-64.so.2"], out)
         assert found == "./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", found
         assert open(out, "rb").read() == b"\x7fELFreal"
 
@@ -371,6 +371,78 @@ def test_docker_build_failure_is_a_warning():
     from src import docker, utils
     with mock.patch.object(utils, "run_command", return_value=("", "no such file")):
         assert docker.fetch_libraries("Dockerfile") == {}
+
+
+def test_distro_detection():
+    v, d = version.find_version(b"x\0GNU C Library (Debian GLIBC 2.36-9+deb12u4) stable")
+    assert (v, d) == ("2.36-9+deb12u4", "debian")
+    assert version.find_version(b"GNU C Library (Ubuntu GLIBC 2.35-0ubuntu3) s")[1] == "ubuntu"
+
+    fedora = version.explain_unknown(b"GNU C Library (GNU libc) stable release")
+    assert "unsupported glibc build" in fedora and "GNU libc" in fedora
+    assert "musl" in version.explain_unknown(b"\0musl libc (x86_64)\nVersion 1.2.4")
+    assert "is it a libc" in version.explain_unknown(b"random")
+
+
+def test_debian_urls():
+    v = version.LibcVersion("2.36-9+deb12u4", arch="amd64", distro="debian")
+    assert v.get_libc_pkgurls() == [
+        "https://deb.debian.org/debian/pool/main/g/glibc/libc6_2.36-9+deb12u4_amd64.deb",
+        "https://deb.debian.org/debian-security/pool/updates/main/g/glibc/"
+        "libc6_2.36-9+deb12u4_amd64.deb"]
+    assert v.ld_name == "ld-linux-x86-64.so.2" and v.ld_out_name == "ld-2.36.so"
+    # ubuntu is unchanged: one launchpad url
+    u = version.LibcVersion("2.35-0ubuntu3", arch="amd64")
+    assert u.get_libc_pkgurls() == [
+        "https://launchpad.net/ubuntu/+archive/primary/+files/libc6_2.35-0ubuntu3_amd64.deb"]
+
+
+def _fake_net(responses):
+    """download() stand-in: url -> bytes, or an Exception to raise; records urls."""
+    seen = []
+    def download(url):
+        seen.append(url)
+        result = responses.get(url, RuntimeError(f"HTTP 404 {url}"))
+        if isinstance(result, Exception):
+            raise result
+        return result
+    return download, seen
+
+
+def test_debian_snapshot_fallback():
+    import hashlib, json
+    v = version.LibcVersion("2.31-13+deb11u5", arch="amd64", distro="debian")
+    body = b"!<arch>\nold deb"
+    sha1 = hashlib.sha1(body).hexdigest()
+    api = ("https://snapshot.debian.org/mr/binary/libc6/2.31-13%2Bdeb11u5/"
+           "binfiles?fileinfo=1")
+    meta = json.dumps({"fileinfo": {sha1: [{"name": "libc6_2.31-13+deb11u5_amd64.deb"}],
+                                    "0" * 40: [{"name": "libc6_2.31-13+deb11u5_i386.deb"}]}})
+    download, seen = _fake_net({api: meta.encode(),
+                                f"https://snapshot.debian.org/file/{sha1}": body})
+    with mock.patch.object(deb, "download", download):
+        assert deb.fetch(v.get_libc_pkgurls()) == body
+    assert len(seen) == 4  # both pools 404, then the api, then the file
+
+    # a tampered snapshot file is refused
+    download, _ = _fake_net({api: meta.encode(),
+                             f"https://snapshot.debian.org/file/{sha1}": b"evil"})
+    with mock.patch.object(deb, "download", download):
+        try:
+            deb.fetch(v.get_libc_pkgurls())
+        except RuntimeError as exception:
+            assert "sha1 mismatch" in str(exception)
+        else:
+            raise AssertionError("expected sha1 mismatch")
+
+    # ubuntu never touches snapshot.debian.org, and the error names the url
+    download, seen = _fake_net({})
+    with mock.patch.object(deb, "download", download):
+        try:
+            deb.fetch(version.LibcVersion("2.35-0ubuntu3", arch="amd64").get_libc_pkgurls())
+        except RuntimeError as exception:
+            assert "launchpad.net" in str(exception)
+    assert len(seen) == 1
 
 
 if __name__ == "__main__":
