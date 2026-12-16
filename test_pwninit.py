@@ -609,6 +609,80 @@ def test_backup_if_same():
         assert open(path + ".orig", "rb").read() == b"original"
 
 
+def _filled(name):
+    return templates.fill(templates.get_template(name), {
+        "bindings": 'exe = ELF("./chall")\nlibc = ELF("./libc.so.6")',
+        "proc_args": "[exe.path]", "bin_name": "exe", "libc_name": "libc", "ld_name": "ld"})
+
+
+def test_template_names_shadow_nothing():
+    """No name a template defines may hide a builtin, a stdlib module or pwntools."""
+    import ast, builtins
+    reserved = set(dir(builtins)) | set(getattr(sys, "stdlib_module_names", ()))
+    try:
+        scope = {}
+        exec("from pwn import *", scope)
+        reserved |= set(scope)
+    except ImportError:
+        print("  pwntools not installed, checked builtins/stdlib only")
+    for name in templates.get_available_templates():
+        tree = ast.parse(_filled(name))
+        imported = {alias.asname or alias.name for node in ast.walk(tree)
+                    if isinstance(node, ast.Import) for alias in node.names}
+        defined = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                defined.add(node.name)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                defined.add(node.id)
+            elif isinstance(node, ast.arg):
+                defined.add(node.arg)
+        clashes = (defined - imported - {"_"}) & reserved
+        assert not clashes, (name, clashes)
+
+
+def _run_full_block(start_marker, end_marker, scope):
+    source = _filled("full")
+    exec(source[source.index(start_marker):source.index(end_marker)], scope)
+    return scope
+
+
+def test_full_template_exe_and_libc_fallback():
+    ELF = lambda path: mock.Mock(path=path, libc="system-libc")
+    base = {"ELF": ELF, "context": mock.Mock(), "exe": ELF("./chall"),
+            "os": mock.Mock(environ={}), "shutil": mock.Mock(which=lambda name: None)}
+    scope = _run_full_block("# EXE=", "_, host", dict(base, args=mock.Mock(EXE="")))
+    assert scope["exe"].path == "./chall" and scope["libc"] == "system-libc"
+
+    scope = _run_full_block("# EXE=", "_, host",
+                            dict(base, args=mock.Mock(EXE="./other"), libc="challenge-libc"))
+    assert scope["exe"].path == "./other"
+    assert scope["libc"] == "challenge-libc"  # a provided libc wins
+
+
+def test_full_template_shorthands_follow_reconnect():
+    scope = _run_full_block("# shorthands", "\np = start()\n", {})
+    first, second = mock.Mock(), mock.Mock()
+    scope["p"] = first
+    scope["sla"](b">", b"1")
+    scope["p"] = second  # what `p = start()` does
+    scope["sl"](b"x")
+    scope["ru"](b"$")
+    first.sendlineafter.assert_called_once_with(b">", b"1")
+    second.sendline.assert_called_once_with(b"x")
+    second.recvuntil.assert_called_once_with(b"$")
+    assert not first.sendline.called
+
+
+def test_check_variable_name():
+    assert core.check_variable_name("exe") is None
+    assert core.check_variable_name("libc") is None
+    assert "builtin" in core.check_variable_name("input")
+    assert "valid" in core.check_variable_name("class")
+    assert "valid" in core.check_variable_name("my-bin")
+    assert "module" in core.check_variable_name("io")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

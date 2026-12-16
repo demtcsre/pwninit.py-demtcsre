@@ -282,11 +282,29 @@ def make_bindings(binary, libraries, names):
     return "\n".join(bindings)
 
 
+def check_variable_name(name):
+    """Why name is a bad solve.py variable, or None if it's fine."""
+    import builtins
+    import keyword
+    if not name.isidentifier() or keyword.iskeyword(name):
+        return "is not a valid python variable name"
+    if name in dir(builtins):
+        return "shadows a python builtin"
+    # pwntools re-exports these modules through `from pwn import *`
+    if name in ("os", "sys", "re", "time", "io", "string", "random", "struct"):
+        return "shadows a module solve.py imports"
+    return None
+
+
 def write_solvepy(binary, libraries, template=None, template_path=None, names=None):
     if names is None:
         names = {"bin": config.TEMPLATE_BINARY_NAME,
                  "libc": config.TEMPLATE_LIBC_NAME,
                  "ld": config.TEMPLATE_LD_NAME}
+    for name in names.values():
+        problem = check_variable_name(name)
+        if problem:
+            log.warning(f"Template variable name {name!r} {problem}")
 
     if template_path:
         script = templates.read_template_path(template_path)

@@ -137,13 +137,21 @@ supply any file with `--template-path`.
 
 On top of the binary/libc/ld bindings, `full` gives you:
 
-* `s/sl/sa/sla` and `r/rl/ru/rn` bound to the process, so no more `p.sendlineafter`.
+* `s/sl/sa/sla` and `r/rl/ru/rn` shorthands for `p.send`, `p.recvline` and so on,
+  so no more `p.sendlineafter`. They look up `p` on every call, so they keep
+  working after a reconnect (`p = start()`).
 * `logx(libc=libc, heap=heap)` — prints addresses in hex and warns when one
   isn't page-aligned, which is how a wrong offset usually shows up.
 * `ua()` to unpack a leak of any length, `se()` to bytes-ify, `cyc()`/`cyc_find()`
   sized from `context.bytes`.
 * `start()` switching between local and remote on `args.LOCAL`, with `gdbscript`
   wired into both `gdb.debug` and `gdb.attach`.
+* `EXE=./other` on the command line swaps the binary at run time.
+* With no challenge libc, `libc` falls back to the libc the binary loads on
+  your system (`exe.libc`).
+* No name it defines shadows a python builtin, a stdlib module, or anything
+  `from pwn import *` provides. A test checks this, and pwninit warns if a
+  `--template-*-name` you pass would shadow one.
 * `context.terminal` picked for you: `$PWNINIT_TERMINAL` if set (e.g.
   `PWNINIT_TERMINAL="kitty -e"`), else a tmux split inside tmux, else Windows
   Terminal on the current WSL distro (`$WSL_DISTRO_NAME`), else pwntools' own
