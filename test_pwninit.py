@@ -566,6 +566,32 @@ def test_cache():
         assert deb.default_cache_dir() == os.path.join("/x", "pwninit")
 
 
+def test_python37_syntax():
+    """README/pyproject promise 3.7+: no newer syntax may creep in."""
+    import ast
+    here = os.path.dirname(os.path.abspath(__file__))
+    for folder in (here, os.path.join(here, "src")):
+        for name in os.listdir(folder):
+            if name.endswith(".py"):
+                path = os.path.join(folder, name)
+                with open(path) as f:
+                    ast.parse(f.read(), path, feature_version=(3, 7))
+
+
+def test_cli_parses():
+    import pwninit
+    with mock.patch.object(pwninit, "run") as run:
+        pwninit.main(["--docker", "--docker-root", "/srv", "--cache", "--verify", "-t", "default"])
+    args = run.call_args[0][0]
+    assert (args.docker, args.docker_root, args.cache, args.verify) == (
+        "Dockerfile", "/srv", True, True)
+    with mock.patch.object(pwninit, "run") as run:
+        pwninit.main([])
+    args = run.call_args[0][0]
+    # defaults: nothing opt-in switched on
+    assert (args.docker, args.cache, args.verify, args.manual_patch) == (None, False, False, False)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

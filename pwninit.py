@@ -105,7 +105,7 @@ def run(args):
             )
 
 
-if __name__ == "__main__":
+def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(
         formatter_class=argparse.RawTextHelpFormatter,
@@ -157,4 +157,8 @@ if __name__ == "__main__":
         help=("Where the challenge's filesystem sits inside the image\n"
               "(e.g. /srv for pwn.red/jail). Default: /"))
 
-    run(ap.parse_args())
+    run(ap.parse_args(argv))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pwninit-py"
+version = "0.2.0"
+description = "Python reimplementation of io12/pwninit v3.3.3 for CTF pwn setup"
+readme = "README.md"
+requires-python = ">=3.7"
+dependencies = [
+    "pyelftools",
+    "zstandard; python_version < '3.14'",
+]
+
+[project.scripts]
+pwninit = "pwninit:main"
+pwnsrc = "pwnsrc:main"
+
+[tool.setuptools]
+py-modules = ["pwninit", "pwnsrc"]
+# templates/ sits next to src/ when installed too, so
+# templates.get_templates_folder() ("src/../templates") works unchanged
+packages = ["src", "templates"]
+
+[tool.setuptools.package-data]
+templates = ["*.py"]

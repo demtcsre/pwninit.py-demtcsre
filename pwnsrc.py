@@ -81,7 +81,7 @@ def extract_files(source, files):
             log.success(f"Successfully extracted {file!r}")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(
         formatter_class=argparse.RawTextHelpFormatter,
@@ -99,7 +99,7 @@ if __name__ == "__main__":
     ap.add_argument("--verify", default=config.VERIFY, action="store_true",
         help="Check packages against the distro's published checksum")
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.cache:
         deb.CACHE_DIR = deb.default_cache_dir()
     deb.VERIFY = args.verify
@@ -131,3 +131,7 @@ if __name__ == "__main__":
         print()
     log.info(f"glibc source: {source}")
     extract_files(source, args.files)
+
+
+if __name__ == "__main__":
+    main()
