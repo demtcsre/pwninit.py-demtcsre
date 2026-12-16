@@ -294,6 +294,85 @@ def test_rerun_ignores_ld_symlink():
         assert binary == os.path.join(tmp, "vuln"), binary
 
 
+LDD_OUTPUT = """\tlinux-vdso.so.1 (0x00007ffc5a9e2000)
+\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f2b1c600000)
+\t/lib64/ld-linux-x86-64.so.2 (0x00007f2b1c8d1000)
+"""
+
+
+def test_docker_parse_ldd():
+    from src import docker
+    assert docker.parse_ldd(LDD_OUTPUT) == {
+        "libc": "/lib/x86_64-linux-gnu/libc.so.6",
+        "ld": "/lib64/ld-linux-x86-64.so.2"}
+    assert docker.parse_ldd("\tnot a dynamic executable\n") == {}
+
+
+def _fake_docker(calls, fail_ldd=False, existing=()):
+    """A stand-in for utils.run_command("docker", ...) that records calls."""
+    def run(cmd, args, cwd=None):
+        assert cmd == "docker"
+        calls.append(args)
+        if args[0] == "build":
+            return "sha256:abc\n", ""
+        if args[0] == "run":
+            return ("", "exec: ldd: not found") if fail_ldd else (LDD_OUTPUT, "")
+        if args[0] == "create":
+            return "cid\n", ""
+        if args[0] == "cp":
+            source = args[2].split(":", 1)[1]
+            if source not in existing:
+                return "", "Could not find the file"
+            with open(args[3], "wb") as f:
+                f.write(b"\x7fELF")
+        return "", ""
+    return run
+
+
+def test_docker_fetch_libraries():
+    from src import docker, utils
+    with tempfile.TemporaryDirectory() as tmp:
+        calls = []
+        existing = ("/lib/x86_64-linux-gnu/libc.so.6", "/lib64/ld-linux-x86-64.so.2")
+        with mock.patch.object(utils, "run_command", _fake_docker(calls, existing=existing)):
+            got = docker.fetch_libraries(os.path.join(tmp, "Dockerfile"), folder=tmp)
+        assert got == {"libc": os.path.join(tmp, "libc.so.6"),
+                       "ld": os.path.join(tmp, "ld-linux-x86-64.so.2")}, got
+        assert calls[0][:3] == ["build", "-q", "-f"]
+        assert ["cp", "-L", "cid:/lib/x86_64-linux-gnu/libc.so.6",
+                os.path.join(tmp, "libc.so.6")] in calls
+        assert calls[-1] == ["rm", "-f", "cid"]  # container always cleaned up
+
+        # the normal flow then picks the extracted files up
+        _, libraries = core.find_binaries(folder=tmp)
+        assert set(libraries) == {"libc", "ld"}
+
+        # a second run must not overwrite what is there
+        calls.clear()
+        with mock.patch.object(utils, "run_command", _fake_docker(calls, existing=existing)):
+            docker.fetch_libraries("Dockerfile", folder=tmp)
+        assert not any(call[0] == "cp" for call in calls)
+
+
+def test_docker_jail_root_fallback():
+    """No ldd in the image: fall back to well-known paths under --docker-root."""
+    from src import docker, utils
+    with tempfile.TemporaryDirectory() as tmp:
+        calls = []
+        existing = ("/srv/lib/x86_64-linux-gnu/libc.so.6", "/srv/lib64/ld-linux-x86-64.so.2")
+        with mock.patch.object(utils, "run_command",
+                               _fake_docker(calls, fail_ldd=True, existing=existing)):
+            got = docker.fetch_libraries("Dockerfile", root="/srv", folder=tmp)
+        assert set(got) == {"libc", "ld"}, got
+        assert not any(call[0] == "run" for call in calls)  # root != / skips ldd
+
+
+def test_docker_build_failure_is_a_warning():
+    from src import docker, utils
+    with mock.patch.object(utils, "run_command", return_value=("", "no such file")):
+        assert docker.fetch_libraries("Dockerfile") == {}
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

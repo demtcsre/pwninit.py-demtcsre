@@ -7,6 +7,7 @@ import os
 
 from src import config
 from src import core
+from src import docker
 from src import log
 from src import templates
 from src import utils
@@ -45,6 +46,11 @@ def visit_libc(libc, libraries, do_unstrip=True):
 
 
 def run(args):
+    if args.docker:
+        # extracted into the current folder, where detection below finds them
+        docker.fetch_libraries(args.docker, root=args.docker_root)
+        print()
+
     binary, libraries = core.find_binaries(
         binary=args.binary, libc=args.libc, ld=args.ld)
     print_found(binary, libraries)
@@ -133,5 +139,12 @@ if __name__ == "__main__":
     ap.add_argument("-o", "--output", default=None, dest="output",
         help=("Place patched binary into OUTPUT "
               f"(defaults to BINARY{config.PATCHED_BINARY_SUFFIX})"))
+    ap.add_argument("--docker", nargs="?", const="Dockerfile", default=None,
+        metavar="DOCKERFILE",
+        help=("Build DOCKERFILE (default ./Dockerfile) and copy its libc and\n"
+              "linker here first. Runs the Dockerfile's RUN steps!"))
+    ap.add_argument("--docker-root", default="/",
+        help=("Where the challenge's filesystem sits inside the image\n"
+              "(e.g. /srv for pwn.red/jail). Default: /"))
 
     run(ap.parse_args())
