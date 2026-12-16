@@ -7,6 +7,7 @@ import os
 
 from src import config
 from src import core
+from src import deb
 from src import docker
 from src import log
 from src import templates
@@ -46,6 +47,10 @@ def visit_libc(libc, libraries, do_unstrip=True):
 
 
 def run(args):
+    if args.cache:
+        deb.CACHE_DIR = deb.default_cache_dir()
+    deb.VERIFY = args.verify
+
     if args.docker:
         # extracted into the current folder, where detection below finds them
         docker.fetch_libraries(args.docker, root=args.docker_root)
@@ -139,6 +144,11 @@ if __name__ == "__main__":
     ap.add_argument("-o", "--output", default=None, dest="output",
         help=("Place patched binary into OUTPUT "
               f"(defaults to BINARY{config.PATCHED_BINARY_SUFFIX})"))
+    ap.add_argument("--cache", default=config.CACHE, action="store_true",
+        help="Keep downloaded packages in ~/.cache/pwninit and reuse them")
+    ap.add_argument("--verify", default=config.VERIFY, action="store_true",
+        help=("Check packages against the distro's published checksum,\n"
+              "and refuse them if it can't be found or doesn't match"))
     ap.add_argument("--docker", nargs="?", const="Dockerfile", default=None,
         metavar="DOCKERFILE",
         help=("Build DOCKERFILE (default ./Dockerfile) and copy its libc and\n"

@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +17,15 @@ from . import log
 
 AR_MAGIC = b"!<arch>\n"
 AR_HEADER_SIZE = 60
+
+# Set from --cache / --verify (or config.py) by the entry points.
+CACHE_DIR = None
+VERIFY = False
+
+
+def default_cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "pwninit")
 
 
 def get_ubuntu_binary_url(debname):
@@ -42,6 +52,36 @@ def snapshot_sha1(debname):
     raise RuntimeError(f"snapshot.debian.org has no {debname}")
 
 
+def launchpad_sha256(debname):
+    """sha256 of an Ubuntu package, as published by the Launchpad API."""
+    package, version, arch = split_debname(debname)
+    query = urllib.parse.urlencode({"ws.op": "getPublishedBinaries",
+                                    "binary_name": package, "version": version,
+                                    "exact_match": "true"})
+    entries = json.loads(download(f"{config.LAUNCHPAD_API_URL}?{query}"))["entries"]
+    for entry in entries:
+        # arch "all" packages are published under every architecture
+        if arch != "all" and not entry["distro_arch_series_link"].endswith("/" + arch):
+            continue
+        files = json.loads(download(
+            entry["self_link"] + "?ws.op=binaryFileUrls&include_meta=true"))
+        for info in files:
+            if os.path.basename(info["url"]) == debname:
+                return info["sha256"]
+    raise RuntimeError(f"Launchpad publishes no checksum for {debname}")
+
+
+def expected_hash(debname, url):
+    """(algorithm, hex digest) the distro publishes for debname."""
+    try:
+        if "debian.org" in url:
+            return "sha1", snapshot_sha1(debname)
+        return "sha256", launchpad_sha256(debname)
+    except (RuntimeError, ValueError, KeyError) as exception:
+        raise RuntimeError(f"--verify: no published checksum for {debname}: "
+                           f"{exception}") from None
+
+
 def check_hash(data, algorithm, expected, name):
     actual = hashlib.new(algorithm, data).hexdigest()
     if actual != expected.lower():
@@ -50,7 +90,39 @@ def check_hash(data, algorithm, expected, name):
 
 
 def fetch(urls):
-    """Download a .deb from the first url that works.
+    """A .deb's bytes: from the cache, or downloaded (and cached), verified
+    against the distro's checksum when VERIFY is set."""
+    debname = os.path.basename(urls[0])
+    expected = expected_hash(debname, urls[0]) if VERIFY else None
+    cached = os.path.join(CACHE_DIR, debname) if CACHE_DIR else None
+
+    if cached and os.path.isfile(cached):
+        log.info(f"Using cached {cached}")
+        with open(cached, "rb") as f:
+            data = f.read()
+        if expected:
+            try:
+                check_hash(data, *expected, cached)
+            except RuntimeError as exception:
+                raise RuntimeError(f"{exception} Delete the cached file.") from None
+        return data
+
+    data = download_any(urls)
+    if expected:
+        check_hash(data, *expected, debname)
+        log.success(f"{expected[0]} of {debname} matches the published checksum")
+    if cached:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        # write then rename, so an interrupted run never leaves a partial .deb
+        fd, temp = tempfile.mkstemp(dir=CACHE_DIR, suffix=".part")
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(temp, cached)
+    return data
+
+
+def download_any(urls):
+    """Download from the first url that works.
 
     Debian packages that left the pools fall back to snapshot.debian.org, and
     are checked against the sha1 it publishes.

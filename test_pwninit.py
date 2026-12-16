@@ -474,6 +474,98 @@ def test_full_template_terminal():
     assert "kali-linux" not in templates.get_template("full")
 
 
+LP = "https://api.launchpad.net/devel/ubuntu/+archive/primary"
+LP_QUERY = (LP + "?ws.op=getPublishedBinaries&binary_name=libc6&"
+            "version=2.35-0ubuntu3&exact_match=true")
+DEB_URL = "https://launchpad.net/ubuntu/+archive/primary/+files/libc6_2.35-0ubuntu3_amd64.deb"
+
+
+def _launchpad(body, sha256):
+    import json
+    pub = LP + "/+binarypub/2"
+    return {
+        LP_QUERY: json.dumps({"entries": [
+            {"self_link": LP + "/+binarypub/1",
+             "distro_arch_series_link": "https://api.launchpad.net/devel/ubuntu/jammy/i386"},
+            {"self_link": pub,
+             "distro_arch_series_link": "https://api.launchpad.net/devel/ubuntu/jammy/amd64"},
+        ]}).encode(),
+        pub + "?ws.op=binaryFileUrls&include_meta=true": json.dumps(
+            [{"url": DEB_URL, "sha256": sha256}]).encode(),
+        DEB_URL: body,
+    }
+
+
+def test_verify_ubuntu():
+    import hashlib
+    body = b"!<arch>\nreal deb"
+    good = hashlib.sha256(body).hexdigest()
+    download, seen = _fake_net(_launchpad(body, good))
+    with mock.patch.object(deb, "download", download), \
+            mock.patch.object(deb, "VERIFY", True):
+        assert deb.fetch([DEB_URL]) == body
+    assert LP + "/+binarypub/1?ws.op=binaryFileUrls&include_meta=true" not in seen  # i386 skipped
+
+    download, _ = _fake_net(_launchpad(b"tampered", good))
+    with mock.patch.object(deb, "download", download), \
+            mock.patch.object(deb, "VERIFY", True):
+        try:
+            deb.fetch([DEB_URL])
+        except RuntimeError as exception:
+            assert "sha256 mismatch" in str(exception)
+        else:
+            raise AssertionError("expected sha256 mismatch")
+
+    # no published checksum: fail closed, before downloading the package
+    download, seen = _fake_net({DEB_URL: body})
+    with mock.patch.object(deb, "download", download), \
+            mock.patch.object(deb, "VERIFY", True):
+        try:
+            deb.fetch([DEB_URL])
+        except RuntimeError as exception:
+            assert "no published checksum" in str(exception)
+        else:
+            raise AssertionError("expected a refusal")
+    assert DEB_URL not in seen
+
+    # without --verify nothing extra is requested (io12 behaviour)
+    download, seen = _fake_net({DEB_URL: body})
+    with mock.patch.object(deb, "download", download):
+        assert deb.fetch([DEB_URL]) == body
+    assert seen == [DEB_URL]
+
+
+def test_cache():
+    import hashlib
+    body = b"!<arch>\ncached deb"
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = os.path.join(tmp, "pwninit")
+        download, seen = _fake_net({DEB_URL: body})
+        with mock.patch.object(deb, "download", download), \
+                mock.patch.object(deb, "CACHE_DIR", cache):
+            assert deb.fetch([DEB_URL]) == body
+            assert deb.fetch([DEB_URL]) == body
+        assert seen == [DEB_URL]  # second fetch came from the cache
+        assert os.listdir(cache) == ["libc6_2.35-0ubuntu3_amd64.deb"]  # no .part left
+
+        # a corrupted cache entry is caught by --verify
+        with open(os.path.join(cache, "libc6_2.35-0ubuntu3_amd64.deb"), "wb") as f:
+            f.write(b"corrupt")
+        download, _ = _fake_net(_launchpad(body, hashlib.sha256(body).hexdigest()))
+        with mock.patch.object(deb, "download", download), \
+                mock.patch.object(deb, "CACHE_DIR", cache), \
+                mock.patch.object(deb, "VERIFY", True):
+            try:
+                deb.fetch([DEB_URL])
+            except RuntimeError as exception:
+                assert "Delete the cached file" in str(exception)
+            else:
+                raise AssertionError("expected a refusal")
+
+    with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/x"}):
+        assert deb.default_cache_dir() == os.path.join("/x", "pwninit")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

@@ -94,8 +94,15 @@ if __name__ == "__main__":
         help="Path of glibc source archive")
     ap.add_argument("-f", "--files", default=None, nargs="+",
         help="Names/full paths of source code files to fetch")
+    ap.add_argument("--cache", default=config.CACHE, action="store_true",
+        help="Keep downloaded packages in ~/.cache/pwninit and reuse them")
+    ap.add_argument("--verify", default=config.VERIFY, action="store_true",
+        help="Check packages against the distro's published checksum")
 
     args = ap.parse_args()
+    if args.cache:
+        deb.CACHE_DIR = deb.default_cache_dir()
+    deb.VERIFY = args.verify
     source = args.source
     fetched_source = False
 

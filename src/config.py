@@ -20,6 +20,15 @@ DEBIAN_POOL_URLS = (
     "https://deb.debian.org/debian-security/pool/updates/main/g/glibc",
 )
 DEBIAN_SNAPSHOT_URL = "https://snapshot.debian.org"
+LAUNCHPAD_API_URL = "https://api.launchpad.net/devel/ubuntu/+archive/primary"
+
+# Opt-in extras, also available as --cache / --verify.
+# CACHE keeps downloaded .debs in $XDG_CACHE_HOME/pwninit (~/.cache/pwninit).
+# VERIFY checks each .deb against the checksum its distro publishes (sha256
+# from Launchpad, sha1 from snapshot.debian.org) and refuses on mismatch or
+# when no checksum can be found.
+CACHE = False
+VERIFY = False
 
 # The name pwninit symlinks to the challenge libc so the linker finds it.
 LIBC_FILE_NAME = "libc.so.6"
