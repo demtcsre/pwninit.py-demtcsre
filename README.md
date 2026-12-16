@@ -135,8 +135,7 @@ supply any file with `--template-path`.
 | `static` | statically linked challenges |
 | `full` | batteries included: io shorthands, leak logging, gdbscript. **This is the default** (`DEFAULT_TEMPLATE` in `src/config.py`); set it to `"default"` for io12's exact output |
 
-`full` is a port of [adamrayyana/pwninit.py](https://github.com/adamrayyana/pwninit.py)'s
-`new.py`. On top of the binary/libc/ld bindings it gives you:
+On top of the binary/libc/ld bindings, `full` gives you:
 
 * `s/sl/sa/sla` and `r/rl/ru/rn` bound to the process, so no more `p.sendlineafter`.
 * `logx(libc=libc, heap=heap)` — prints addresses in hex and warns when one
