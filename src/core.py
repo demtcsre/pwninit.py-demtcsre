@@ -42,7 +42,9 @@ def is_ld(path):
 
 
 def is_bin(path):
-    return elfutils.is_elf(path) and not is_libc(path) and not is_ld(path)
+    # "ld" is the symlink --manual-patch leaves behind, never the challenge
+    return (elfutils.is_elf(path) and not is_libc(path) and not is_ld(path)
+            and os.path.basename(path) != "ld")
 
 
 def find_binaries(binary=None, libc=None, ld=None, folder=".", libraries=None):
@@ -75,8 +77,7 @@ def get_libc_version(libc, require_arch=True):
     try:
         libc_version = version.detect(libc, require_arch=require_arch)
     except Exception as exception:
-        log.warn("failed detecting libc version (is the libc an Ubuntu glibc?)",
-                 exception)
+        log.warn("failed detecting libc version", exception)
         return None
     log.info(f"libc version: {libc_version.string}")
     return libc_version

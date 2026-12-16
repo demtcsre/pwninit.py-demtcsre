@@ -10,9 +10,10 @@ def run_command(cmd, args, cwd=None):
         proc = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
     except Exception as exception:
         return "", str(exception)
-    if proc.returncode != 0 and not proc.stderr:
-        return proc.stdout, f"exited with status {proc.returncode}"
-    return proc.stdout, proc.stderr
+    if proc.returncode == 0:
+        # success; stderr may still carry harmless warnings (patchelf does this)
+        return proc.stdout, ""
+    return proc.stdout, proc.stderr or f"exited with status {proc.returncode}"
 
 
 def run_patchelf(path, args):

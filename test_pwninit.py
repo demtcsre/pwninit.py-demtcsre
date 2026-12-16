@@ -7,8 +7,13 @@ if gcc is missing.
 
 import os
 import shutil
+import io
 import subprocess
+import sys
+import tarfile
 import tempfile
+import urllib.error
+from unittest import mock
 
 from elftools.elf.elffile import ELFFile
 
@@ -175,8 +180,8 @@ def test_full_template():
 
 def test_manual_patch_end_to_end():
     """The point of manual patching: rewrite the strings, move nothing."""
-    if not shutil.which("gcc"):
-        print("  skipped (no gcc)")
+    if not shutil.which("gcc") or not sys.platform.startswith("linux"):
+        print("  skipped (needs gcc on linux)")
         return
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -207,6 +212,86 @@ def test_manual_patch_end_to_end():
             assert os.path.realpath("./libc") == os.path.realpath("./libc.so.6")
         finally:
             os.chdir(cwd)
+
+
+def _tar(entries):
+    """entries: [(name, bytes)] for files, [(name, None, target)] for symlinks."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for entry in entries:
+            info = tarfile.TarInfo(entry[0])
+            if entry[1] is None:
+                info.type, info.linkname = tarfile.SYMTYPE, entry[2]
+                tar.addfile(info)
+            else:
+                info.size = len(entry[1])
+                tar.addfile(info, io.BytesIO(entry[1]))
+    return buf.getvalue()
+
+
+def _deb(entries):
+    return _ar([("debian-binary", b"2.0\n"), ("data.tar.gz",
+                __import__("gzip").compress(_tar(entries)))])
+
+
+def test_find_member_skips_symlinks():
+    deb_bytes = _deb([
+        ("./lib64/ld-linux-x86-64.so.2", None, "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"),
+        ("./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", b"\x7fELFreal"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "ld")
+        with mock.patch.object(deb, "download", return_value=deb_bytes):
+            found = deb.write_pkg_file("http://x/y.deb", ["ld-linux-x86-64.so.2"], out)
+        assert found == "./lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", found
+        assert open(out, "rb").read() == b"\x7fELFreal"
+
+
+def test_decompress():
+    assert deb.decompress("data.tar.xz", __import__("lzma").compress(b"hi")) == b"hi"
+    try:
+        from compression import zstd
+    except ImportError:
+        try:
+            import zstandard
+        except ImportError:
+            print("  skipped zstd (no zstd module)")
+            return
+        blob = zstandard.ZstdCompressor().compress(b"hi")
+    else:
+        blob = zstd.compress(b"hi")
+    assert deb.decompress("data.tar.zst", blob) == b"hi"
+
+
+def test_download_errors():
+    err = urllib.error.HTTPError("u", 404, "nf", {}, None)
+    with mock.patch("urllib.request.urlopen", side_effect=err):
+        try:
+            deb.download("https://example.invalid/x.deb")
+        except RuntimeError as exception:
+            assert "HTTP 404" in str(exception) and "x.deb" in str(exception)
+        else:
+            raise AssertionError("expected RuntimeError")
+
+
+def test_run_command():
+    from src import utils
+    ok = mock.Mock(returncode=0, stdout="out", stderr="warning: harmless")
+    with mock.patch("subprocess.run", return_value=ok):
+        assert utils.run_command("patchelf", []) == ("out", "")
+    bad = mock.Mock(returncode=1, stdout="", stderr="")
+    with mock.patch("subprocess.run", return_value=bad):
+        assert utils.run_command("patchelf", [])[1] == "exited with status 1"
+
+
+def test_rerun_ignores_ld_symlink():
+    """--manual-patch leaves ./ld behind; it must not become the binary."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("vuln", "ld", "libc.so.6"):
+            with open(os.path.join(tmp, name), "wb") as f:
+                f.write(b"\x7fELF")
+        binary, _ = core.find_binaries(folder=tmp)
+        assert binary == os.path.join(tmp, "vuln"), binary
 
 
 if __name__ == "__main__":

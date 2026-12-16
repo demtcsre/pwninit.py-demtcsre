@@ -18,10 +18,20 @@ def get_ubuntu_binary_url(debname):
     return f"{config.PKG_URL}/{debname}"
 
 
+DOWNLOAD_TIMEOUT = 60
+
+
 def download(url):
     request = urllib.request.Request(url, headers={"User-Agent": "pwninit"})
-    with urllib.request.urlopen(request) as response:
-        return response.read()
+    try:
+        with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
+            return response.read()
+    except urllib.error.HTTPError as exception:
+        raise RuntimeError(f"download of {url} failed: HTTP {exception.code} "
+                           "(no such package for this libc version?)") from None
+    except (urllib.error.URLError, OSError) as exception:
+        reason = getattr(exception, "reason", exception)
+        raise RuntimeError(f"download of {url} failed: {reason}") from None
 
 
 def ar_members(data):
@@ -49,11 +59,19 @@ def decompress(name, blob):
         return lzma.decompress(blob)
     if name.endswith(".zst"):
         try:
+            from compression import zstd  # stdlib since python 3.14
+            return zstd.decompress(blob)
+        except ImportError:
+            pass
+        try:
             import zstandard
         except ImportError:
-            # tarfile only learned .zst in python 3.14
-            return subprocess.run(["zstd", "-dc"], input=blob,
-                                  stdout=subprocess.PIPE, check=True).stdout
+            try:
+                return subprocess.run(["zstd", "-dc"], input=blob,
+                                      stdout=subprocess.PIPE, check=True).stdout
+            except FileNotFoundError:
+                raise RuntimeError("package is zstd-compressed: install the "
+                                   "zstandard module or the zstd tool") from None
         return zstandard.ZstdDecompressor().decompress(blob, max_output_size=1 << 31)
     raise ValueError(f"data.tar has unknown extension: {name}")
 
@@ -67,8 +85,14 @@ def open_data_tar(deb_bytes):
 
 
 def find_member(tar, names):
-    """First tar member whose basename or full path is in names."""
+    """First regular-file member whose basename or full path is in names.
+
+    Symlinks are skipped: absolute ones (/lib64/ld-linux-x86-64.so.2) can't be
+    resolved inside the archive, and the real file has the same basename.
+    """
     for member in tar:
+        if not member.isfile():
+            continue
         if os.path.basename(member.name) in names or member.name in names:
             return member
     return None
