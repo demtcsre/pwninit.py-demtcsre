@@ -1,4 +1,5 @@
-# Defaults match io12/pwninit v3.3.3's command-line defaults.
+# Defaults match io12/pwninit v3.3.3's command-line defaults, except
+# DEFAULT_TEMPLATE: "full" here, "default" for io12's exact solve.py.
 TEMPLATE_BINARY_NAME = "exe"
 TEMPLATE_LIBC_NAME = "libc"
 TEMPLATE_LD_NAME = "ld"

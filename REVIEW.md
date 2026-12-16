@@ -149,3 +149,30 @@ All of these take the conservative option:
 * The Docker extraction runs `ldd` inside the image. Images without `ldd`
   (distroless, or `pwn.red/jail` with a chroot at `/srv`) fall back to
   well-known paths under `--docker-root`.
+
+## Outcome (phase 2)
+
+| Finding | Status |
+| --- | --- |
+| 1. Python 3.6 claim | README, and pyproject, now say 3.7+; enforced by `test_python37_syntax` |
+| 2. no download timeout | fixed: 60 s timeout, plus clear HTTP/network errors |
+| 3. zstd on 3.14 | fixed: uses `compression.zstd`, with a clear error if no zstd is available |
+| 4. `./ld` picked as binary | fixed and tested (failed on the old code, verified) |
+| 5. stderr counted as failure | fixed: only a non-zero exit counts |
+| 6. symlink tar members | fixed: only regular files are matched; the live Debian run picked the real ld |
+| 7. Ubuntu-only detection | Debian added; Fedora/Arch/musl get specific errors |
+| 8. `--use-patchelf` no-op | kept, for compatibility |
+| 9. `libc` substring rule | kept (io12 parity) |
+| no integrity checks | opt-in `--verify`; snapshot.debian.org downloads are always verified |
+| no cache | opt-in `--cache` |
+| no packaging | `pyproject.toml`, tested with `uv tool install` on 3.13 and 3.14 |
+| hardcoded terminal | `full` template auto-detects it |
+| `-o` = input overwrote the original | now backed up as `.orig` (found while adding manual-patch safety) |
+| no post-patch check | `--manual-patch` re-parses its output |
+
+Skipped: aarch64/armhf support that would emit a qemu solve.py. Fetching for
+those arches needs Ubuntu ports and Debian arch URL handling, ld names per
+arch, and a different template. That is too much for an optional item, and
+`version.detect` still refuses non-x86 with a clear message. Also skipped: a
+checksec setup summary, since `pwn checksec <bin>` already does that, and the
+libc version and distro are now logged.

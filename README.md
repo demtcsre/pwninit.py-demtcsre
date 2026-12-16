@@ -9,23 +9,38 @@ what [io12/pwninit](https://github.com/io12/pwninit) **v3.3.3**.
 ## Features
 
 * Sets the binary executable.
-* Detects the libc version from the Ubuntu version string baked into the libc.
-* Downloads the matching interpreter from Launchpad and saves it as `ld-<version>.so`.
+* Detects the libc version from the Ubuntu or Debian version string baked into
+  the libc. Other glibc builds and musl are refused, with a message naming what
+  was found.
+* Downloads the matching interpreter (from Launchpad for Ubuntu; from
+  deb.debian.org or snapshot.debian.org for Debian) and saves it as `ld-<version>.so`.
 * Downloads debug symbols from `libc6-dbg` and unstrips the libc with `eu-unstrip`.
 * Patches a copy of the binary with `patchelf`, or manually with `--manual-patch`.
 * Writes a `solve.py` from a customizable template.
 * `pwnsrc.py` fetches the glibc source code for better debugging.
-* Supports Ubuntu glibc, i386 and amd64.
+* Supports Ubuntu and Debian glibc, i386 and amd64.
+* Opt-in: pulls the libc and linker out of the challenge's Docker image
+  (`--docker`), caches downloads (`--cache`), and checks them against the
+  distro's published checksums (`--verify`).
 
 ## Install dependencies
 
 ```bash
 ./install_apt_dependencies.sh
+uv tool install .            # gives you `pwninit` and `pwnsrc` on PATH
+# or, to run from the checkout:
 pip3 install -r requirements.txt
 ```
 
-Requires python 3.6+, `patchelf` and `elfutils`. `.deb` archives are unpacked in
-process, so binutils is not needed.
+Requires python 3.7+ (`subprocess.run(capture_output=...)`), `patchelf` and
+`elfutils`. `.deb` archives are unpacked in process, so binutils is not needed.
+Ubuntu's newer packages are zstd-compressed: python 3.14+ handles them itself;
+older pythons use the `zstandard` module that the requirements install.
+`--docker` needs `docker`.
+
+The package installs top-level `src` and `templates` packages. That's fine
+in the isolated environment `uv tool install` creates, but avoid installing
+it into a shared environment.
 
 ## Usage
 
@@ -44,11 +59,43 @@ usage: pwninit.py [-h] [-b BINARY] [--libc LIBC] [--ld LD]
                   [--template-libc-name TEMPLATE_LIBC_NAME]
                   [--template-ld-name TEMPLATE_LD_NAME] [--no-patch-bin]
                   [--no-template] [-nu] [--use-patchelf] [--manual-patch]
-                  [-t {default,static}] [-o OUTPUT]
+                  [-t {default,full,static}] [-o OUTPUT] [--cache] [--verify]
+                  [--docker [DOCKERFILE]] [--docker-root DOCKER_ROOT]
 ```
 
 The patched binary is written to `<binary>_patched` unless `-o` says otherwise.
-The original is never modified.
+The original is never modified. If `-o` names the binary itself, a copy is kept
+as `<binary>.orig` first.
+
+### Docker (`--docker`)
+
+```bash
+pwninit --docker                 # builds ./Dockerfile
+pwninit --docker deploy/Dockerfile --docker-root /srv   # pwn.red/jail style
+```
+
+This builds the image (the Dockerfile's own folder is the build context), runs
+`ldd /bin/sh` inside it (with `--network none`) to find the libc and the loader,
+and copies them out with `docker create` + `docker cp -L`. The normal flow then
+picks them up. If the image has no `ldd`, or `--docker-root` isn't `/`, it tries
+well-known paths under the root instead. Files already present are never
+overwritten. Any failure is a warning, and the run continues with whatever is
+in the folder. **Building runs the Dockerfile's `RUN` steps**, so only use it on
+Dockerfiles you'd build anyway.
+
+### Downloads: `--cache` and `--verify`
+
+* `--cache` keeps every downloaded `.deb` in `$XDG_CACHE_HOME/pwninit`
+  (`~/.cache/pwninit`) and reuses it.
+* `--verify` checks each `.deb` against the checksum its distro publishes: the
+  sha256 from the Launchpad API, or the sha1 from snapshot.debian.org. It
+  refuses a package on mismatch, and also when no checksum can be found.
+  Cached files are checked too.
+
+Both are off by default, so a plain run makes the same requests io12 does.
+Turn either on permanently with `CACHE`/`VERIFY` in `src/config.py`. Debian
+packages fetched from snapshot.debian.org (versions no longer in the pools) are
+always checked against its sha1.
 
 ### Patching modes
 
@@ -62,7 +109,9 @@ is run once per option, because doing both at once breaks offsets and symbols
 place with shorter ones (`./libc`, `./ld`) and symlinks those names to the real
 files. Nothing is relocated, so the patched binary is byte-for-byte the same size
 and layout as the original — useful when you're exploiting something that cares
-about where things sit in memory.
+about where things sit in memory. A replacement that would be longer than the
+original string is skipped. Afterwards the patched binary is parsed again to
+check that every rewritten string reads back.
 
 ### `pwnsrc.py`
 
@@ -84,7 +133,7 @@ supply any file with `--template-path`.
 | --- | --- |
 | `default` | pwninit's own stub — minimal, matches io12 exactly |
 | `static` | statically linked challenges |
-| `full` | batteries included: io shorthands, leak logging, gdbscript |
+| `full` | batteries included: io shorthands, leak logging, gdbscript. **This is the default** (`DEFAULT_TEMPLATE` in `src/config.py`); set it to `"default"` for io12's exact output |
 
 `full` is a port of [adamrayyana/pwninit.py](https://github.com/adamrayyana/pwninit.py)'s
 `new.py`. On top of the binary/libc/ld bindings it gives you:
@@ -96,8 +145,11 @@ supply any file with `--template-path`.
   sized from `context.bytes`.
 * `start()` switching between local and remote on `args.LOCAL`, with `gdbscript`
   wired into both `gdb.debug` and `gdb.attach`.
-* `context.terminal` set to `wt.exe wsl -d kali-linux`, so gdb opens a Windows
-  Terminal on the right distro.
+* `context.terminal` picked for you: `$PWNINIT_TERMINAL` if set (e.g.
+  `PWNINIT_TERMINAL="kitty -e"`), else a tmux split inside tmux, else Windows
+  Terminal on the current WSL distro (`$WSL_DISTRO_NAME`), else pwntools' own
+  choice.
+* `context.gdb_binary = "pwndbg"` when `pwndbg` is on `PATH`.
 
 Paste the challenge's netcat line straight over the `_, host, port = "nc host 1337".split()`
 line and remote mode is configured.
@@ -117,8 +169,11 @@ Nothing else is substituted, so a template may contain braces of its own
 
 ## Differences from io12/pwninit
 
-Additions, all opt-in — the defaults behave like v3.3.3:
+Additions, all opt-in — apart from the template, the defaults behave like v3.3.3:
 
+* The default template is `full`, not io12's stub (see Templates).
+* Debian glibc is supported; io12 only handles Ubuntu.
+* `--docker`/`--docker-root`, `--cache`, `--verify` (see above).
 * `--manual-patch` patches without moving sections.
 * `-t/--template` picks a named template from `templates/`.
 * `-o/--output` chooses where the patched binary goes.
@@ -132,6 +187,11 @@ Additions, all opt-in — the defaults behave like v3.3.3:
 ```bash
 python3 test_pwninit.py
 ```
+
+No network, no Docker, no framework: downloads and `docker` are mocked. The
+gcc end-to-end patch test skips itself without gcc or off Linux. Tested on
+python 3.13 and 3.14 (Kali) and 3.15 (Windows). [REVIEW.md](REVIEW.md) records
+the review behind these changes.
 
 ## License
 
