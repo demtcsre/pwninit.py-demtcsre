@@ -197,8 +197,7 @@ python3 test_pwninit.py
 
 No network, no Docker, no framework: downloads and `docker` are mocked. The
 gcc end-to-end patch test skips itself without gcc or off Linux. Tested on
-python 3.13 and 3.14 (Kali) and 3.15 (Windows). [REVIEW.md](REVIEW.md) records
-the review behind these changes.
+python 3.13 and 3.14 (Kali) and 3.15 (Windows).
 
 ## License
 
