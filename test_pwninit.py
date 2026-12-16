@@ -210,6 +210,12 @@ def test_manual_patch_end_to_end():
             assert "./libc" in needed, needed
             assert os.path.realpath("./ld") == os.path.realpath("./ld-2.31.so")
             assert os.path.realpath("./libc") == os.path.realpath("./libc.so.6")
+            assert core.verify_manual_patch(patched, ["./ld", "./libc"])
+            assert not core.verify_manual_patch(patched, ["./nope"])
+
+            # -o onto the input itself keeps the original as .orig
+            core.patch_binary("./chall", libraries, output="./chall")
+            assert open("chall.orig", "rb").read() == before
         finally:
             os.chdir(cwd)
 
@@ -590,6 +596,17 @@ def test_cli_parses():
     args = run.call_args[0][0]
     # defaults: nothing opt-in switched on
     assert (args.docker, args.cache, args.verify, args.manual_patch) == (None, False, False, False)
+
+
+def test_backup_if_same():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "chall")
+        with open(path, "wb") as f:
+            f.write(b"original")
+        core.backup_if_same(path, path + "_patched")  # different file: no backup
+        assert not os.path.exists(path + ".orig")
+        core.backup_if_same(path, path)
+        assert open(path + ".orig", "rb").read() == b"original"
 
 
 if __name__ == "__main__":

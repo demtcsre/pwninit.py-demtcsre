@@ -139,6 +139,31 @@ def symlink_libc(libc):
         log.error(f"Failed to make symlink: {exception!r}")
 
 
+def backup_if_same(path, output):
+    """-o pointing at the input would destroy the original: keep a copy."""
+    if os.path.exists(output) and os.path.samefile(path, output):
+        backup = path + ".orig"
+        if not os.path.exists(backup):
+            shutil.copy2(path, backup)
+        log.warning(f"Patching {path!r} in place, original kept as {backup!r}")
+
+
+def verify_manual_patch(output, expected):
+    """Re-read the patched binary: every rewritten string must parse back."""
+    try:
+        with open(output, "rb") as f:
+            elf = ELFFile(f)
+            found = [elfutils.get_interp(elf)] + elfutils.get_needed(elf)
+    except Exception as exception:
+        log.error(f"Patched binary {output!r} no longer parses: {exception!r}")
+        return False
+    missing = [name for name in expected if name not in found]
+    if missing:
+        log.error(f"Verification failed: {missing} not found in {output!r}")
+        return False
+    return True
+
+
 def patch_binary_patchelf(path, libraries, output=None):
     """Set the copy's RPATH to the libc's folder and its interpreter to the ld.
 
@@ -167,6 +192,7 @@ def patch_binary_patchelf(path, libraries, output=None):
     if libc:
         symlink_libc(libc)
 
+    backup_if_same(path, output)
     log.info(f"Copying {path!r} to {output!r}")
     if not os.path.exists(output) or not os.path.samefile(path, output):
         shutil.copy(path, output)
@@ -204,7 +230,7 @@ def patch_binary(path, libraries, output=None):
     with open(path, "rb") as f:
         contents = bytearray(f.read())
 
-    applied = 0
+    applied = []
     for needed, offset in patches:
         lib_name = get_lib_name(needed)
         target = libraries.get(lib_name, None)
@@ -224,19 +250,21 @@ def patch_binary(path, libraries, output=None):
                 log.warning(f"{symlink!r} already exists, skipping")
             except OSError as exception:
                 log.error(f"Failed to make symlink: {exception!r}")
-        applied += 1
+        applied.append(symlink)
 
-    if applied == 0:
+    if not applied:
         log.warning(f"No patches were made, using original binary {path!r}")
         return path
 
     if output is None:
         output = path + config.PATCHED_BINARY_SUFFIX
+    backup_if_same(path, output)
     with open(output, "wb") as f:
         f.write(bytes(contents))
     shutil.copymode(path, output)
+    verify_manual_patch(output, applied)
 
-    missing = len(patches) - applied
+    missing = len(patches) - len(applied)
     if missing:
         log.warning(f"Wrote patched binary to {output!r}, with {missing} missing patch(es)")
     else:
